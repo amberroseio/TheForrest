@@ -302,7 +302,7 @@ function driverFor(name){
  let limb=(m[1]==='arm'?arms:legs)[Number(m[2])];return m[3].startsWith('finger')?limb.fingers[Number(m[4])]:limb[m[3]];
 }
 async function bindContinuousSkin(flesh){
- const res=await fetch('./elieen-v20.bin');if(!res.ok)throw Error('Continuous shell unavailable');
+ const res=await fetch('./elieen-v20.bin?v=neck1');if(!res.ok)throw Error('Continuous shell unavailable');
  const buffer=await res.arrayBuffer(),length=new DataView(buffer).getUint32(0,true),header=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,length))),start=4+length;
  const get=name=>{const f=header.fields[name],t=f.type==='H'?Uint16Array:f.type==='I'?Uint32Array:Float32Array;return new t(buffer,start+f.offset,f.length)};
  restPosition=get('position');restNormal=get('normal');skinIndex=get('skinIndex');skinWeight=get('skinWeight');
@@ -343,7 +343,7 @@ function animateNewJaw(dt,t,chase){
  for(let i=0;i<a.count;i++){const w=jawWeights[i];if(w<=0)continue;const j=i*3;p[j]=jawBase[j]+w*side;p[j+1]=jawBase[j+1]-w*.060*gnash;p[j+2]=jawBase[j+2]+w*.016*gnash}a.needsUpdate=true;
 }
 async function sculptEileen(){
- const res=await fetch('./elieen-v20-head.json');if(!res.ok)throw Error('Replacement face unavailable');
+ const res=await fetch('./elieen-v20-head.json?v=neck1');if(!res.ok)throw Error('Replacement face unavailable');
  const parts=await res.json(),geo=(part)=>{let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(part.position,3));g.setAttribute('normal',new T.Float32BufferAttribute(part.normal,3));g.setAttribute('color',new T.Float32BufferAttribute(part.color,3));if(part.uv)g.setAttribute('uv',new T.Float32BufferAttribute(part.uv,2));g.setIndex(part.index);g.computeBoundingSphere();return g};
  const ramp=new T.DataTexture(new Uint8Array([3,7,19,43,82,133,196,255]),8,1,T.RedFormat);ramp.minFilter=T.NearestFilter;ramp.magFilter=T.NearestFilter;ramp.generateMipmaps=false;ramp.needsUpdate=true;
  const faceRamp=new T.DataTexture(new Uint8Array([12,32,57,89,130,176,226,255]),8,1,T.RedFormat);faceRamp.minFilter=T.NearestFilter;faceRamp.magFilter=T.NearestFilter;faceRamp.generateMipmaps=false;faceRamp.needsUpdate=true;
@@ -352,10 +352,10 @@ async function sculptEileen(){
  const hairMat=new T.MeshToonMaterial({color:0xffffff,vertexColors:true,gradientMap:faceRamp,side:T.DoubleSide});
  let faceGeo=geo(parts.face),faceMaterials=faceMat;
  if(!globalThis.__EILEEN_TEST&&parts.face.uv){
-  try{const tex=await new T.TextureLoader().loadAsync('./elieen-v20-face.png');tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=2;const texMat=new T.MeshToonMaterial({color:0xffffff,map:tex,gradientMap:faceRamp});faceMaterials=texMat}catch(e){console.warn('Head uses baked vertex paint',e)}
+  try{const tex=await new T.TextureLoader().loadAsync('./elieen-v20-face.png?v=neck1');tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=2;const texMat=new T.MeshToonMaterial({color:0xffffff,map:tex,gradientMap:faceRamp});faceMaterials=texMat}catch(e){console.warn('Head uses baked vertex paint',e)}
  }
  head.clear();newFace=new T.Mesh(faceGeo,faceMaterials);newFace.name='Eileen rebuilt facial sculpt';newFace.geometry.userData.texturedStart=parts.face.texturedStart;newFace.geometry.attributes.position.setUsage(T.DynamicDrawUsage);newFace.castShadow=false;head.add(newFace);
- jawBase=new Float32Array(newFace.geometry.attributes.position.array);jawWeights=new Float32Array(jawBase.length/3);for(let i=0;i<jawWeights.length;i++){let y=jawBase[i*3+1],z=jawBase[i*3+2];jawWeights[i]=clamp((-y-.16)/.27,0,1)*clamp((z+.07)/.30,0,1)}
+ jawBase=new Float32Array(newFace.geometry.attributes.position.array);jawWeights=new Float32Array(jawBase.length/3);for(let i=0;i<jawWeights.length;i++){let y=jawBase[i*3+1],z=jawBase[i*3+2];jawWeights[i]=clamp((-y-.16)/.27,0,1)*clamp((z+.07)/.30,0,1)*clamp((y+.75)/.18,0,1)}
  const hairs=new T.Mesh(geo(parts.hair),hairMat);hairs.name='Eileen sparse copper grey strands';head.add(hairs);
  head.scale.set(1.02,1.045,1.00);for(const o of legacyBodyDetails)o.visible=false;
  await bindContinuousSkin(flesh);enemy.userData.inkShaded=true;enemy.userData.sculpted=true;enemy.userData.meshGeneration=20;
