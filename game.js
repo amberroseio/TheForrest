@@ -27,10 +27,10 @@ const QUALITY_PROFILES=[
 ];
 let quality=0,fpsTime=0,fpsFrames=0,frameRate=0,renderScale=0,resolutionLimit=.60,slowWindows=0;
 const safeMode=new URLSearchParams(globalThis.location?.search||'').get('safe')==='1';
-if(safeMode)resolutionLimit=.45;
+if(safeMode)resolutionLimit=.45;else if(mobile)resolutionLimit=.52;
 function samplePerformance(realDt){if(document.hidden||realDt<=0)return;fpsTime+=Math.min(1,realDt);fpsFrames++;if(fpsTime<2)return;frameRate=Math.round(fpsFrames/fpsTime);fpsTime=0;fpsFrames=0;
  if(frameRate<28){if(++slowWindows>=2){slowWindows=0;resolutionLimit=Math.max(.42,resolutionLimit-.08);applyRenderScale()}}else slowWindows=0;
- $('version').textContent='ALPHA / 20 · '+(gpu?'WEBGPU':'WEBGL')+' · '+(safeMode?'SAFE MODE':'PERFORMANCE')+' · '+frameRate+' FPS';$('fpsReadout').textContent=frameRate+' FPS';
+ $('version').textContent='ALPHA / 21 · '+(gpu?'WEBGPU':'WEBGL')+' · '+(safeMode?'SAFE MODE':'PERFORMANCE')+' · '+frameRate+' FPS';$('fpsReadout').textContent=frameRate+' FPS';
 }
 function applyQualityLighting(){if(!renderer)return;const shadows=quality>=1;renderer.shadowMap.enabled=shadows;moonLight.castShadow=shadows;if(shadows)moonLight.shadow.needsUpdate=true}
 function applyRenderScale(){if(!renderer)return;const maxRatio=resolutionLimit,ratio=Math.max(.42,Math.min(devicePixelRatio,maxRatio,innerWidth>2000?maxRatio*.9:maxRatio));if(Math.abs(ratio-renderScale)>.03){renderScale=ratio;renderer.setPixelRatio(ratio);renderer.setSize(innerWidth,innerHeight)}}
@@ -301,26 +301,28 @@ function driverFor(name){
  const m=/^(arm|leg)([01])(upper|lower|hand|finger([0-3]))$/.exec(name);if(!m)return null;
  let limb=(m[1]==='arm'?arms:legs)[Number(m[2])];return m[3].startsWith('finger')?limb.fingers[Number(m[4])]:limb[m[3]];
 }
-async function bindContinuousSkin(flesh){
- const res=await fetch('./elieen-v20.bin?v=neck1');if(!res.ok)throw Error('Continuous shell unavailable');
+let unifiedJawWeights=null,unifiedJawStart=0,unifiedJawSide=0,unifiedJawDelta=vec();
+async function bindContinuousSkin(flesh,faceMaterial){
+ const res=await fetch('./eileen-unified.bin?v=unified1');if(!res.ok)throw Error('Continuous shell unavailable');
  const buffer=await res.arrayBuffer(),length=new DataView(buffer).getUint32(0,true),header=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,length))),start=4+length;
  const get=name=>{const f=header.fields[name],t=f.type==='H'?Uint16Array:f.type==='I'?Uint32Array:Float32Array;return new t(buffer,start+f.offset,f.length)};
- restPosition=get('position');restNormal=get('normal');skinIndex=get('skinIndex');skinWeight=get('skinWeight');
- const geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(new Float32Array(restPosition),3).setUsage(T.DynamicDrawUsage));geo.setAttribute('normal',new T.BufferAttribute(new Float32Array(restNormal),3).setUsage(T.DynamicDrawUsage));geo.setAttribute('color',new T.BufferAttribute(get('color'),3));geo.setIndex(new T.BufferAttribute(get('index'),1));originalSkinColors=new Float32Array(geo.attributes.color.array);geo.computeBoundingSphere();
+ restPosition=get('position');restNormal=get('normal');skinIndex=get('skinIndex');skinWeight=get('skinWeight');unifiedJawWeights=get('jawWeight');
+ const geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(new Float32Array(restPosition),3).setUsage(T.DynamicDrawUsage));geo.setAttribute('normal',new T.BufferAttribute(new Float32Array(restNormal),3).setUsage(T.DynamicDrawUsage));geo.setAttribute('color',new T.BufferAttribute(get('color'),3));geo.setIndex(new T.BufferAttribute(get('index'),1));geo.setAttribute('uv',new T.BufferAttribute(get('uv'),2));geo.addGroup(0,header.faceStart,0);geo.addGroup(header.faceStart,geo.index.count-header.faceStart,1);geo.userData.texturedStart=header.faceStart;originalSkinColors=new Float32Array(geo.attributes.color.array);geo.computeBoundingSphere();
  continuousDrivers=header.drivers.map(d=>driverFor(d.name));if(continuousDrivers.some(d=>!d))throw Error('Missing shell pose driver');
  continuousRest=header.drivers.map(d=>new T.Matrix4().fromArray(d.matrix).invert());continuousPose=header.drivers.map(()=>new T.Matrix4());continuousNormals=header.drivers.map(()=>new T.Matrix3());
- const shell=new T.Mesh(geo,flesh);shell.name='Eileen unified continuous skin';shell.castShadow=false;shell.receiveShadow=false;shell.frustumCulled=false;enemy.add(shell);continuousSkin=shell;
+ const shell=new T.Mesh(geo,[flesh,faceMaterial]);shell.name='Eileen unified continuous skin';shell.castShadow=false;shell.receiveShadow=false;shell.frustumCulled=false;enemy.add(shell);continuousSkin=shell;
  bodyMass.visible=false;
  for(const a of [...arms,...legs])for(const m of [a.upper,a.lower,a.joint,a.hand,...a.fingers])m.visible=false;
  enemy.userData.continuousSkin=true;enemy.userData.cpuSkin=true;syncContinuousRig(1);
 }
 function syncContinuousRig(dt=1,near=false){
- if(!continuousSkin)return;skinClock+=dt;if(!near&&skinClock<1/30)return;skinClock=0;
+ if(!continuousSkin)return;skinClock+=dt;if((mobile&&skinClock<1/24)||(!near&&skinClock<1/30))return;skinClock=0;
  enemy.updateMatrixWorld(true);inverseEnemyMatrix.copy(enemy.matrixWorld).invert();
  for(let i=0;i<continuousDrivers.length;i++){
   continuousPose[i].multiplyMatrices(inverseEnemyMatrix,continuousDrivers[i].matrixWorld).multiply(continuousRest[i]);
   continuousNormals[i].getNormalMatrix(continuousPose[i]);
  }
+ unifiedJawDelta.set(unifiedJawSide,-.060*unifiedJawStart,.016*unifiedJawStart);unifiedJawDelta.applyMatrix3(new T.Matrix3().setFromMatrix4(inverseEnemyMatrix.clone().multiply(continuousDrivers[1].matrixWorld)));
  const pa=continuousSkin.geometry.attributes.position,na=continuousSkin.geometry.attributes.normal,p=pa.array,n=na.array;
  for(let i=0,j=0;i<p.length;i+=3,j+=4){
   const x=restPosition[i],y=restPosition[i+1],z=restPosition[i+2],nx=restNormal[i],ny=restNormal[i+1],nz=restNormal[i+2];
@@ -329,7 +331,7 @@ function syncContinuousRig(dt=1,near=false){
    a+=w*(q[0]*x+q[4]*y+q[8]*z+q[12]);b+=w*(q[1]*x+q[5]*y+q[9]*z+q[13]);c+=w*(q[2]*x+q[6]*y+q[10]*z+q[14]);
    d+=w*(r[0]*nx+r[3]*ny+r[6]*nz);e+=w*(r[1]*nx+r[4]*ny+r[7]*nz);f+=w*(r[2]*nx+r[5]*ny+r[8]*nz);total+=w;
   }
-  const inv=1/(total||1),len=1/(Math.sqrt(d*d+e*e+f*f)||1);p[i]=total?a*inv:x;p[i+1]=total?b*inv:y;p[i+2]=total?c*inv:z;n[i]=d*len;n[i+1]=e*len;n[i+2]=f*len;
+  const inv=1/(total||1),len=1/(Math.sqrt(d*d+e*e+f*f)||1);const jaw=unifiedJawWeights?.[i/3]||0;p[i]=(total?a*inv:x)+jaw*unifiedJawDelta.x;p[i+1]=(total?b*inv:y)+jaw*unifiedJawDelta.y;p[i+2]=(total?c*inv:z)+jaw*unifiedJawDelta.z;n[i]=d*len;n[i+1]=e*len;n[i+2]=f*len;
  }
  // The snag is a local deformation of the same rendered skin, not a second floating ribbon.
  if(snagEffect)deformSnagPatch(p,n);
@@ -338,12 +340,12 @@ function syncContinuousRig(dt=1,near=false){
 // Alpha 20: original replacement art. No vertices from the previous shell or head are loaded.
 let newFace=null,jawBase=null,jawWeights=null,jawTick=0;
 function animateNewJaw(dt,t,chase){
- if(!newFace||!jawBase)return;jawTick+=dt;if(jawTick<1/30)return;jawTick=0;
+ unifiedJawStart=chase?.5+.5*Math.sin(t*33+1.4*Math.sin(t*7)):.12;unifiedJawSide=.012*Math.sin(t*21);if(!newFace||!jawBase)return;jawTick+=dt;if(jawTick<1/30)return;jawTick=0;
  const a=newFace.geometry.attributes.position,p=a.array,gnash=chase?.5+.5*Math.sin(t*33+1.4*Math.sin(t*7)):.12,side=.012*Math.sin(t*21);
  for(let i=0;i<a.count;i++){const w=jawWeights[i];if(w<=0)continue;const j=i*3;p[j]=jawBase[j]+w*side;p[j+1]=jawBase[j+1]-w*.060*gnash;p[j+2]=jawBase[j+2]+w*.016*gnash}a.needsUpdate=true;
 }
 async function sculptEileen(){
- const res=await fetch('./elieen-v20-head.json?v=neck1');if(!res.ok)throw Error('Replacement face unavailable');
+ const res=await fetch('./elieen-v20-head.json?v=unified1');if(!res.ok)throw Error('Replacement face unavailable');
  const parts=await res.json(),geo=(part)=>{let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(part.position,3));g.setAttribute('normal',new T.Float32BufferAttribute(part.normal,3));g.setAttribute('color',new T.Float32BufferAttribute(part.color,3));if(part.uv)g.setAttribute('uv',new T.Float32BufferAttribute(part.uv,2));g.setIndex(part.index);g.computeBoundingSphere();return g};
  const ramp=new T.DataTexture(new Uint8Array([3,7,19,43,82,133,196,255]),8,1,T.RedFormat);ramp.minFilter=T.NearestFilter;ramp.magFilter=T.NearestFilter;ramp.generateMipmaps=false;ramp.needsUpdate=true;
  const faceRamp=new T.DataTexture(new Uint8Array([12,32,57,89,130,176,226,255]),8,1,T.RedFormat);faceRamp.minFilter=T.NearestFilter;faceRamp.magFilter=T.NearestFilter;faceRamp.generateMipmaps=false;faceRamp.needsUpdate=true;
@@ -352,13 +354,13 @@ async function sculptEileen(){
  const hairMat=new T.MeshToonMaterial({color:0xffffff,vertexColors:true,gradientMap:faceRamp,side:T.DoubleSide});
  let faceGeo=geo(parts.face),faceMaterials=faceMat;
  if(!globalThis.__EILEEN_TEST&&parts.face.uv){
-  try{const tex=await new T.TextureLoader().loadAsync('./elieen-v20-face.png?v=neck1');tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=2;const texMat=new T.MeshToonMaterial({color:0xffffff,map:tex,gradientMap:faceRamp});faceMaterials=texMat}catch(e){console.warn('Head uses baked vertex paint',e)}
+  try{const tex=await new T.TextureLoader().loadAsync('./elieen-v20-face.png?v=unified1');tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=2;const texMat=new T.MeshToonMaterial({color:0xffffff,map:tex,gradientMap:faceRamp});faceMaterials=texMat}catch(e){console.warn('Head uses baked vertex paint',e)}
  }
- head.clear();newFace=new T.Mesh(faceGeo,faceMaterials);newFace.name='Eileen rebuilt facial sculpt';newFace.geometry.userData.texturedStart=parts.face.texturedStart;newFace.geometry.attributes.position.setUsage(T.DynamicDrawUsage);newFace.castShadow=false;head.add(newFace);
+ head.clear();newFace=new T.Mesh(faceGeo,faceMaterials);newFace.name='Eileen rebuilt facial sculpt';newFace.geometry.userData.texturedStart=parts.face.texturedStart;newFace.geometry.attributes.position.setUsage(T.DynamicDrawUsage);newFace.castShadow=false;head.add(newFace);newFace.visible=false;
  jawBase=new Float32Array(newFace.geometry.attributes.position.array);jawWeights=new Float32Array(jawBase.length/3);for(let i=0;i<jawWeights.length;i++){let y=jawBase[i*3+1],z=jawBase[i*3+2];jawWeights[i]=clamp((-y-.16)/.27,0,1)*clamp((z+.07)/.30,0,1)*clamp((y+.75)/.18,0,1)}
  const hairs=new T.Mesh(geo(parts.hair),hairMat);hairs.name='Eileen sparse copper grey strands';head.add(hairs);
  head.scale.set(1.02,1.045,1.00);for(const o of legacyBodyDetails)o.visible=false;
- await bindContinuousSkin(flesh);enemy.userData.inkShaded=true;enemy.userData.sculpted=true;enemy.userData.meshGeneration=20;
+ await bindContinuousSkin(flesh,faceMaterials);enemy.userData.inkShaded=true;enemy.userData.sculpted=true;enemy.userData.meshGeneration=20;
 }
 const particles=Array.from({length:100},()=>({p:vec(),v:vec(),life:0,size:0}));
 const fluidMesh=new T.InstancedMesh(lowSphere,new T.MeshStandardMaterial({color:0x020204,roughness:.24,metalness:.08}),particles.length);
@@ -737,13 +739,13 @@ $('previewMotion').onclick=()=>{characterPlaying=!characterPlaying;$('previewMot
 $('previewLeft').onclick=()=>{characterAngle-=Math.PI/4};$('previewRight').onclick=()=>{characterAngle+=Math.PI/4};
 function renderCharacter(dt){
  if(characterPlaying){elapsed+=dt;animateEnemy(dt,true);syncContinuousRig(dt,true)}
- else syncContinuousRig(dt,true);
+ 
  cineCam.fov=45;cineCam.aspect=innerWidth/innerHeight;cineCam.updateProjectionMatrix();
- const r=innerWidth<innerHeight?5.1:4.1;cineCam.position.set(Math.sin(characterAngle)*r,1.60,Math.cos(characterAngle)*r);cineCam.lookAt(0,1.22,.25);renderer.render(characterScene,cineCam)
+ const aspect=innerWidth/innerHeight,r=Math.max(5.1,3.6/Math.min(1,aspect));cineCam.position.set(Math.sin(characterAngle)*r,1.80,Math.cos(characterAngle)*r+.60);cineCam.lookAt(0,1.30,.60);renderer.render(characterScene,cineCam)
 }
 let recoveryShown=false;
 function showRecovery(message){if(recoveryShown)return;recoveryShown=true;try{renderer?.setAnimationLoop(null)}catch{}try{document.exitPointerLock?.()}catch{}$('recoverReason').textContent=message;$('recovery').classList.add('show')}
 $('restartSafe').onclick=()=>{const u=new URL(location.href);u.searchParams.set('safe','1');location.replace(u.href)};
-async function init(){try{renderer=new T.WebGPURenderer({antialias:false,alpha:false,forceWebGL:safeMode||!navigator.gpu});applyRenderScale();applyQualityLighting();renderer.shadowMap.type=T.PCFShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;game.prepend(renderer.domElement);await renderer.init();renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();showRecovery('The graphics context was lost. Restart in safe mode.')});renderer.backend?.device?.lost?.then(info=>showRecovery('The graphics device stopped. Restart in safe mode.'));await environmentMaterials();await sculptEileen();if(safeMode)disableWindShaders();gpu=renderer.backend?.isWebGPUBackend===true;$('version').textContent='ALPHA / 20 · '+(gpu?'WEBGPU':'WEBGL FALLBACK');camera.position.set(0,5.5,39);camera.lookAt(0,1.5,-12);renderer.domElement.addEventListener('pointerdown',e=>{if(state!=='play'||inventoryOpen)return;let touch=e.pointerType==='touch'||mobile;if(touch&&e.clientX<innerWidth*.40)return;if(lookPointer!==null&&lookPointer!==e.pointerId)return;dragging=true;lookPointer=e.pointerId;lastX=e.clientX;lastY=e.clientY;try{renderer.domElement.setPointerCapture(e.pointerId)}catch{}if(!touch){try{renderer.domElement.requestPointerLock?.()?.catch?.(()=>{})}catch{}}});renderer.domElement.addEventListener('lostpointercapture',endLook);
+async function init(){try{renderer=new T.WebGPURenderer({antialias:false,alpha:false,forceWebGL:mobile||safeMode||!navigator.gpu});applyRenderScale();applyQualityLighting();renderer.shadowMap.type=T.PCFShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;game.prepend(renderer.domElement);await renderer.init();renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();showRecovery('The graphics context was lost. Restart in safe mode.')});renderer.backend?.device?.lost?.then(info=>showRecovery('The graphics device stopped. Restart in safe mode.'));await environmentMaterials();await sculptEileen();if(safeMode)disableWindShaders();gpu=renderer.backend?.isWebGPUBackend===true;$('version').textContent='ALPHA / 21 · '+(gpu?'WEBGPU':'WEBGL FALLBACK');camera.position.set(0,5.5,39);camera.lookAt(0,1.5,-12);renderer.domElement.addEventListener('pointerdown',e=>{if(state!=='play'||inventoryOpen)return;let touch=e.pointerType==='touch'||mobile;if(touch&&e.clientX<innerWidth*.40)return;if(lookPointer!==null&&lookPointer!==e.pointerId)return;dragging=true;lookPointer=e.pointerId;lastX=e.clientX;lastY=e.clientY;try{renderer.domElement.setPointerCapture(e.pointerId)}catch{}if(!touch){try{renderer.domElement.requestPointerLock?.()?.catch?.(()=>{})}catch{}}});renderer.domElement.addEventListener('lostpointercapture',endLook);
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();cineCam.aspect=innerWidth/innerHeight;cineCam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});renderer.setAnimationLoop(ms=>{let realDt=Math.max(0,(ms-lastTime)/1000),dt=clamp(realDt,0,.10);lastTime=ms;try{samplePerformance(realDt);if(state==='character'){renderCharacter(dt);return}updateSky(dt);updateWind(dt);if(state==='play'){let steps=Math.max(1,Math.ceil(dt/.033)),h=dt/steps;for(let i=0;i<steps&&state==='play';i++)update(h)}else if(state==='cinematic')updateCinema(dt);else if(state==='menu'){camera.position.x=Math.sin(ms*.00012)*2;camera.lookAt(0,1.3,-12)}const view=state==='cinematic'?cineCam:camera;updateFoliage(dt,view);updateShadow(dt,view);updateKittenGlow(view);updateLocalLantern(view);const enemyDistance=dist(enemy.position,view.position);enemy.visible=enemyDistance<30||state==='cinematic';if(enemy.visible)syncContinuousRig(dt,enemyDistance<12||state==='cinematic');else skinClock=1;renderer.render(scene,view)}catch(e){if(disableWindShaders()){console.warn('Retrying without wind shaders',e);return}console.error(e);showRecovery('Rendering stopped. Restart in safe mode.')}});$('start').disabled=false;$('previewCharacter').disabled=false;$('start').textContent='Enter the forest'}catch(err){console.error(err);$('start').textContent='Unable to start';$('error').textContent='Your browser could not initialise 3D graphics. Try a current Safari, Chrome or Edge browser.';showRecovery('3D graphics could not initialise. Restart in safe mode.')}}
 animateEnemy(.01,false);init();
